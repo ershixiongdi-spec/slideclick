@@ -317,7 +317,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             rows = items.map { d -> [String: Any] in
                 var r = d
                 r["kind"] = "bond"
-                if let a = r["addr"] as? String, let n = aliases[a] { r["name"] = n }
+                if let a = r["addr"] as? String, let n = aliases[a] {
+                    r["name"] = n
+                } else {
+                    r["name"] = "电视遥控器"
+                }
                 return r
             }
             table.reloadData()
@@ -329,7 +333,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             let peers = items.map { d -> [String: Any] in
                 var r = d
                 r["kind"] = "peer"
-                if let a = r["addr"] as? String, let n = aliases[a] { r["name"] = n }
+                if let a = r["addr"] as? String, let n = aliases[a] {
+                    r["name"] = n
+                }
+                let old = (r["name"] as? String) ?? ""
+                if old.isEmpty || old.contains("BLE 设备") { r["name"] = "电视遥控器（待配对）" }
                 return r
             }
             let bonds = rows.filter { ($0["kind"] as? String) == "bond" }
