@@ -61,7 +61,12 @@ final class Bridge {
 
     func shutdown() {
         send(["cmd": "quit"])
-        process?.terminate()
+        guard let p = process else { return }
+        p.terminate()
+        let pid = p.processIdentifier
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            if p.isRunning { kill(pid, SIGKILL) }
+        }
     }
 }
 
@@ -106,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         NSApp.activate(ignoringOtherApps: true)
 
         binaryPath = resolveBinary()
+        reapOrphanBackends()
         bridge.onEvent = { [weak self] ev in self?.handle(ev) }
         if CommandLine.arguments.contains("--help") {
             showHelp()
@@ -115,6 +121,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         } else {
             append("找不到后端 \(binaryPath)")
         }
+    }
+
+    /// 清理上次异常退出留下的后端进程（父进程已被回收、变孤儿），否则它们会长期独占蓝牙棒
+    func reapOrphanBackends() {
+        let sh = """
+        for pid in $(pgrep -f "Resources/ppt-remote serve" 2>/dev/null); do
+          ppid=$(ps -o ppid= -p $pid 2>/dev/null | tr -d ' ')
+          if [ "$ppid" = "1" ] || [ -z "$ppid" ]; then kill -9 $pid 2>/dev/null; fi
+        done
+        for pid in $(pgrep -f "ppt-remote-test" 2>/dev/null); do
+          ppid=$(ps -o ppid= -p $pid 2>/dev/null | tr -d ' ')
+          if [ "$ppid" = "1" ] || [ -z "$ppid" ]; then kill -9 $pid 2>/dev/null; fi
+        done
+        true
+        """
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", sh]
+        try? p.run()
+        p.waitUntilExit()
     }
 
     func applicationWillTerminate(_ n: Notification) {

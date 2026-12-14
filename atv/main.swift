@@ -300,6 +300,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         countLabel.stringValue = "⏱ \(Int(sec)) 秒"
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        // 退出时释放蓝牙棒，避免下次别的程序打不开（exclusive access）
+        FileManager.default.createFile(atPath: "/tmp/apple_stop", contents: Data())
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "for pp in $(ps -Ao pid=,comm= | awk '$2 ~ /ppt-remote-test/ {print $1}'); do kill -9 $pp 2>/dev/null; done; for pp in $(ps -Ao pid=,command= | awk '$2 ~ /[Pp]ython/ && $0 ~ /apple_loop/ {print $1}'); do kill -9 $pp 2>/dev/null; done"]
+        try? p.run()
+        p.waitUntilExit()
+    }
+
     func observeFrontmost() {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
