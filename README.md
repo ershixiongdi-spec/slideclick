@@ -23,6 +23,17 @@
 - **启动体检**：双击运行后先查三件事——蓝牙棒是否插上、辅助功能是否授权、遥控器是否已配对；哪项不满足就直接弹窗说清，左上角常驻显示「蓝牙棒：已检测到 / 未检测到」。
 - **界面里配对/删除**：扫描周边 BLE 设备、配对、删除绑定，删除前自动备份绑定文件。
 
+
+## 实测遥控器
+
+| 实物 | 型号 / 识别 | 用哪版 | 状态 |
+| --- | --- | --- | --- |
+| <img src="docs/remotes/tcl-0416-0301.jpg" width="120"> | TCL 蓝牙遥控器 `0416:0301`（12 键，标准 HID） | SlideClick.app | ✅ 稳定翻页 |
+| <img src="docs/remotes/xiaomi-mi-rc.jpg" width="120"> | 小米遥控器（MI RC，`08:EB:29:9B:8E:73`） | SlideClick.app | 可配对，键值待补 |
+| <img src="docs/remotes/apple-tv-siri-remote.jpg" width="120"> | Apple TV Siri Remote（Model A2854，厂商页 `0xFF00`，rid 251） | SlideClickATV.app | ✅ 抓包后可用（上/下/确定/返回/放映键） |
+
+> Apple TV 这支遥控器的 `◱`（电视/电脑图标）键就是 SlideClickATV 里的「放映键」：一下进全屏放映，再一下退出。
+
 ## 系统要求
 
 - macOS 11 或更新（Intel / Apple 芯片均可）
