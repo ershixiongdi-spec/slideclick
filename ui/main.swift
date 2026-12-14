@@ -3,6 +3,7 @@
 // 署名：师哥不是大师兄
 
 import AppKit
+import ApplicationServices
 import Foundation
 
 // MARK: - 与 Rust 桥通信
@@ -71,6 +72,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     let bridge = Bridge()
 
     let statusLabel = NSTextField(labelWithString: "未连接")
+    let dongleLabel = NSTextField(labelWithString: "蓝牙棒：检测中…")
+    var dongleFound = false
+    var dongleDesc = ""
+    var dongleReady = false
+    var bondsCount = 0
+    var bondsDone = false
+    var prompted = false
     let table = NSTableView()
     var logView = NSTextView()
     var rows: [[String: Any]] = []
@@ -164,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         content.addSubview(avatar)
 
         let sign = NSTextField(labelWithString: "师哥不是大师兄")
-        sign.frame = NSRect(x: 52, y: 596, width: 150, height: 18)
+        sign.frame = NSRect(x: 52, y: 596, width: 110, height: 18)
         sign.font = .systemFont(ofSize: 12, weight: .semibold)
         sign.textColor = .secondaryLabelColor
         sign.autoresizingMask = [.maxXMargin, .minYMargin]
@@ -177,12 +185,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         ver.autoresizingMask = [.maxXMargin, .minYMargin]
         content.addSubview(ver)
 
-        // 状态
-        statusLabel.frame = NSRect(x: 210, y: 592, width: 250, height: 18)
+        // 遥控器连接状态
+        statusLabel.frame = NSRect(x: 172, y: 590, width: 290, height: 16)
         statusLabel.font = .systemFont(ofSize: 12)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.autoresizingMask = [.maxXMargin, .minYMargin]
         content.addSubview(statusLabel)
+
+        // 蓝牙棒检测状态
+        dongleLabel.frame = NSRect(x: 172, y: 572, width: 290, height: 16)
+        dongleLabel.font = .systemFont(ofSize: 11)
+        dongleLabel.textColor = .secondaryLabelColor
+        dongleLabel.autoresizingMask = [.maxXMargin, .minYMargin]
+        dongleLabel.lineBreakMode = .byTruncatingTail
+        content.addSubview(dongleLabel)
 
         // 右上：开始 / 停止 / 刷新
         runButton = button("开始翻页", action: #selector(startRun), x: 470, y: 584, w: 92)
@@ -270,8 +286,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         switch kind {
         case "hello":
             append("· 桥接已连接（\(version)）")
+        case "dongle":
+            let found = ev["found"] as? Bool ?? false
+            dongleFound = found
+            dongleReady = true
+            if found, let it = (ev["items"] as? [[String: Any]])?.first {
+                let vid = it["vid"] as? String ?? ""
+                let pid = it["pid"] as? String ?? ""
+                let name = it["name"] as? String ?? ""
+                dongleDesc = "\(vid):\(pid)" + (name.isEmpty ? "" : "  \(name)")
+                dongleLabel.stringValue = "蓝牙棒：已检测到 · " + dongleDesc
+                dongleLabel.textColor = .systemGreen
+                append("· 蓝牙棒：\(dongleDesc)")
+            } else {
+                dongleDesc = ""
+                dongleLabel.stringValue = "蓝牙棒：未检测到 —— 请插上 USB 蓝牙棒"
+                dongleLabel.textColor = .systemRed
+                append("· 未检测到 USB 蓝牙棒")
+            }
+            maybePrompt()
         case "bonds":
             let items = ev["items"] as? [[String: Any]] ?? []
+            bondsCount = items.count
+            bondsDone = true
             rows = items.map { d -> [String: Any] in
                 var r = d
                 r["kind"] = "bond"
@@ -280,6 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             table.reloadData()
             updateButtons()
             append("· 已绑定 \(items.count) 只遥控器")
+            maybePrompt()
         case "peers":
             let items = ev["items"] as? [[String: Any]] ?? []
             let peers = items.map { d -> [String: Any] in
@@ -363,6 +401,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         stopButton.isEnabled = true
     }
 
+    // MARK: 启动体检（双击运行后先讲清三件事）
+
+    private func maybePrompt() {
+        guard !prompted, dongleReady, bondsDone else { return }
+        prompted = true
+        let ax = AXIsProcessTrusted()
+        if dongleFound && ax && bondsCount > 0 { return }
+
+        let name = ProcessInfo.processInfo.processName
+        let ok = { (b: Bool) -> String in b ? "✅" : "⛔" }
+        var lines: [String] = []
+        lines.append(ok(dongleFound) + (dongleFound
+            ? " 蓝牙棒：已检测到 \(dongleDesc)"
+            : " 蓝牙棒：未检测到 —— 插上任意一支 USB 蓝牙棒（型号不限，CSR8510 这类都行）"))
+        lines.append(ok(ax) + (ax
+            ? " 辅助功能：已授权，可以发送翻页键"
+            : " 辅助功能：未授权 —— 系统设置 → 隐私与安全性 → 辅助功能，勾选「\(name)」"))
+        lines.append(ok(bondsCount > 0) + (bondsCount > 0
+            ? " 遥控器：已配对 \(bondsCount) 只"
+            : " 遥控器：还没配对 —— 点「扫描周边」→ 选中「待配对」行 →「添加选中（配对）」"))
+
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "开始前，先过这三关"
+        alert.informativeText = lines.joined(separator: "\n\n")
+        alert.addButton(withTitle: "知道了")
+        alert.addButton(withTitle: "打开辅助功能设置")
+        if let w = window {
+            alert.beginSheetModal(for: w) { resp in
+                if resp == .alertSecondButtonReturn { self.openAccessibilitySettings() }
+            }
+        } else {
+            alert.runModal()
+        }
+    }
+
+    private func openAccessibilitySettings() {
+        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(u)
+        }
+    }
+
     // MARK: 动作
 
     @objc private func startRun() {
@@ -387,6 +467,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
 
     @objc private func refresh() {
         bridge.send(["cmd": "list"])
+        bridge.send(["cmd": "probe"])
+        prompted = false  // 允许重新体检：如果这次还是没插棒，会再提示一次
     }
 
     @objc private func scan() {
@@ -523,7 +605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     private func helpText() -> NSAttributedString {
         let raw = """
         ## 开始前：三个条件，缺一不可
-        1. 蓝牙棒插上。这台电脑要插那支 USB 蓝牙棒（系统信息里是 0A12:0001）。没有它程序连不上遥控器，界面会一直显示「未连接」。
+        1. 蓝牙棒插上。插任意一支 USB 蓝牙棒都行（型号不限，常见的有 CSR8510 / 0A12:0001 这类）。界面左上角会实时显示「蓝牙棒：已检测到 · 型号」或「蓝牙棒：未检测到」，没有棒子就连不上遥控器。
         2. 辅助功能授权。系统设置 → 隐私与安全性 → 辅助功能，把本 App 打开开关。没开时日志里能看到「→ 下一页」，但 PowerPoint 不会动。
         3. 配对一次。绑定信息存在每台电脑本地，不随 App 拷贝。打开 App → 扫描周边（约 10 秒）→ 选中蓝色的「待配对」行 → 点「添加选中（配对）」。遥控器按任意键唤醒即可；扫不到就按它的说明书让它进入配对广播。
 
