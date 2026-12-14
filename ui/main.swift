@@ -409,6 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         prompted = true
         let ax = AXIsProcessTrusted()
         if dongleFound && ax && bondsCount > 0 { return }
+        if !ax { promptAccessibilityOnce() } // 未授权时先让系统登记本 App
 
         let name = ProcessInfo.processInfo.processName
         let ok = { (b: Bool) -> String in b ? "✅" : "⛔" }
@@ -418,7 +419,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             : " 蓝牙棒：未检测到 —— 插上任意一支 USB 蓝牙棒（型号不限，CSR8510 这类都行）"))
         lines.append(ok(ax) + (ax
             ? " 辅助功能：已授权，可以发送翻页键"
-            : " 辅助功能：未授权 —— 系统设置 → 隐私与安全性 → 辅助功能，勾选「\(name)」"))
+            : " 辅助功能：未授权 —— 在「辅助功能」列表左下角点「+」，按 ⌘⇧G 粘贴本 App 路径：\(Bundle.main.bundlePath)，回车选中再点「打开」；勾上后回本窗口点「开始翻页」"))
         lines.append(ok(bondsCount > 0) + (bondsCount > 0
             ? " 遥控器：已配对 \(bondsCount) 只"
             : " 遥控器：还没配对 —— 点「扫描周边」→ 选中「待配对」行 →「添加选中（配对）」"))
@@ -439,9 +440,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     }
 
     private func openAccessibilitySettings() {
+        // 关键：先让系统弹一次授权框，App 才会被登记进「辅助功能」列表（否则列表里根本找不到它）
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(u)
         }
+    }
+
+    private func promptAccessibilityOnce() {
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
     }
 
     // MARK: 动作
