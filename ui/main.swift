@@ -88,6 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     var disableButton: NSButton!
     var pairButton: NSButton!
     var removeButton: NSButton!
+    var renameButton: NSButton!
+    var aliases: [String: String] = [:]
     var binaryPath = ""
     var helpWindow: NSWindow?
 
@@ -96,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     /// 被停用的遥控器地址（不参与翻页）
     var disabled: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "disabledAddrs") ?? [])
 
-    private let version = "v1.2"
+    private let version = "v1.4"
 
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -229,12 +231,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         pairButton = button("添加选中（配对）", action: #selector(pairSelected), x: 110, y: 252, w: 140)
         enableButton = button("启用选中", action: #selector(enableSelected), x: 256, y: 252, w: 88)
         disableButton = button("停用选中", action: #selector(disableSelected), x: 350, y: 252, w: 88)
-        removeButton = button("删除选中", action: #selector(removeSelected), x: 444, y: 252, w: 88)
-        _ = button("使用说明 ?", action: #selector(showHelp), x: 540, y: 252, w: 100)
+        removeButton = button("删除选中", action: #selector(removeSelected), x: 440, y: 252, w: 88)
+        renameButton = button("改名选中", action: #selector(renameSelected), x: 534, y: 252, w: 88)
+        _ = button("使用说明 ?", action: #selector(showHelp), x: 628, y: 252, w: 100)
         pairButton.isEnabled = false
         enableButton.isEnabled = false
         disableButton.isEnabled = false
         removeButton.isEnabled = false
+        renameButton.isEnabled = false
+        loadAliases()
 
         // 日志
         let logLabel = NSTextField(labelWithString: "按键调试")
@@ -312,6 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             rows = items.map { d -> [String: Any] in
                 var r = d
                 r["kind"] = "bond"
+                if let a = r["addr"] as? String, let n = aliases[a] { r["name"] = n }
                 return r
             }
             table.reloadData()
@@ -323,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             let peers = items.map { d -> [String: Any] in
                 var r = d
                 r["kind"] = "peer"
+                if let a = r["addr"] as? String, let n = aliases[a] { r["name"] = n }
                 return r
             }
             let bonds = rows.filter { ($0["kind"] as? String) == "bond" }
@@ -376,10 +383,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         enableButton.isEnabled = (kind == "bond")
         disableButton.isEnabled = (kind == "bond")
         removeButton.isEnabled = (kind == "bond")
+        renameButton.isEnabled = (kind == "bond" || kind == "peer")
     }
 
     private func persistDisabled() {
         UserDefaults.standard.set(Array(disabled), forKey: "disabledAddrs")
+    }
+
+    // MARK: 遥控器自定义名字
+    private var aliasFile: String {
+        let dir = NSHomeDirectory() + "/Library/Application Support/SlideClick"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        return dir + "/aliases.json"
+    }
+
+    private func loadAliases() {
+        guard let d = try? Data(contentsOf: URL(fileURLWithPath: aliasFile)),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: String] else { return }
+        aliases = o
+        applyAliases()
+    }
+
+    private func saveAliases() {
+        if let d = try? JSONSerialization.data(withJSONObject: aliases, options: [.prettyPrinted]) {
+            try? d.write(to: URL(fileURLWithPath: aliasFile))
+        }
+    }
+
+    private func applyAliases() {
+        for i in rows.indices {
+            if let a = rows[i]["addr"] as? String, let n = aliases[a], !n.isEmpty {
+                rows[i]["name"] = n
+            }
+        }
+        table.reloadData()
+    }
+
+    @objc private func renameSelected() {
+        guard let row = selectedRow(), let addr = row["addr"] as? String else {
+            append("· 先在上面的列表里选一只遥控器")
+            return
+        }
+        let current = row["name"] as? String ?? ""
+        let alert = NSAlert()
+        alert.messageText = "给这只遥控器起个名字"
+        alert.informativeText = "地址 \(addr)。改了只影响这台 Mac 的显示，不影响配对。留空则恢复默认。"
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = current
+        field.placeholderString = "例如 TCL 电视遥控器 / 小米遥控器"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        if alert.runModal() == .alertFirstButtonReturn {
+            let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty {
+                aliases.removeValue(forKey: addr)
+            } else {
+                aliases[addr] = name
+            }
+            saveAliases()
+            loadAliases()
+            append("· 已命名 \(addr) → \(name.isEmpty ? "（默认名称）" : name)")
+        }
     }
 
     private func nameFor(_ addr: String) -> String {
@@ -654,6 +720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         · 日志有「→ 下一页」但 PPT 不动 → 辅助功能没授权（见上面第 2 条）。
         · 扫不到遥控器 → 先按任意键唤醒，靠近电脑，必要时让它进入配对广播。
         · 状态显示「已断开」→ 遥控器睡了，按任意键唤醒，程序会自动重连。
+        · 显示的名字不对 → 选中后「改名选中」自己起名，名字存在本机 aliases.json，不影响配对。
         · 绑错了想删 → 选中后「删除选中」，删前会自动备份成 ble-bonds.json.bak-<时间戳>。
         · 想改键位 → 改源码 src/ppt_remote.rs 里的 map_key()，重新编译。
 
