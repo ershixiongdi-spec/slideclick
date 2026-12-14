@@ -419,7 +419,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             : " 蓝牙棒：未检测到 —— 插上任意一支 USB 蓝牙棒（型号不限，CSR8510 这类都行）"))
         lines.append(ok(ax) + (ax
             ? " 辅助功能：已授权，可以发送翻页键"
-            : " 辅助功能：未授权 —— 在「辅助功能」列表左下角点「+」，按 ⌘⇧G 粘贴本 App 路径：\(Bundle.main.bundlePath)，回车选中再点「打开」；勾上后回本窗口点「开始翻页」"))
+            : " 辅助功能：未授权 —— 点下面「在 Finder 里显示本 App」，把 Finder 里高亮的「\(Bundle.main.bundleURL.deletingPathExtension().lastPathComponent)」直接拖进「辅助功能」列表（或点列表左下角「+」选中它）；勾上后回本窗口点「开始翻页」\n（本 App 现在就在：\(Bundle.main.bundlePath) —— 放哪都能用，不依赖这个目录）"))
         lines.append(ok(bondsCount > 0) + (bondsCount > 0
             ? " 遥控器：已配对 \(bondsCount) 只"
             : " 遥控器：还没配对 —— 点「扫描周边」→ 选中「待配对」行 →「添加选中（配对）」"))
@@ -430,9 +430,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         alert.informativeText = lines.joined(separator: "\n\n")
         alert.addButton(withTitle: "知道了")
         alert.addButton(withTitle: "打开辅助功能设置")
+        alert.addButton(withTitle: "在 Finder 里显示本 App")
         if let w = window {
             alert.beginSheetModal(for: w) { resp in
                 if resp == .alertSecondButtonReturn { self.openAccessibilitySettings() }
+                if resp == .alertThirdButtonReturn { self.revealSelfInFinder() }
             }
         } else {
             alert.runModal()
@@ -446,6 +448,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(u)
         }
+    }
+
+    private func revealSelfInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
     private func promptAccessibilityOnce() {
@@ -619,7 +625,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
 
         ## 开始前：三个条件，缺一不可
         1. 蓝牙棒插上。插任意一支 USB 蓝牙棒都行（型号不限，常见的有 CSR8510 / 0A12:0001 这类）。界面左上角会实时显示「蓝牙棒：已检测到 · 型号」或「蓝牙棒：未检测到」，没有棒子就连不上遥控器。
-        2. 辅助功能授权。系统设置 → 隐私与安全性 → 辅助功能，把本 App 打开开关。没开时日志里能看到「→ 下一页」，但 PowerPoint 不会动。
+        2. 辅助功能授权。先把 App 放到你最终要放的位置（推荐拖进「应用程序」文件夹），再授权：系统设置 → 隐私与安全性 → 辅助功能 → 点左下角「+」选中本 App，或者点本窗口里「在 Finder 里显示本 App」，把 Finder 里高亮的图标直接拖进那个列表。没开时日志里能看到「→ 下一页」，但 PowerPoint 不会动。
+           App 放哪都能跑（不依赖某个固定目录），但授权之后不要再移动它 —— 系统按路径认 App，挪了位置要重新勾一次。
         3. 配对一次。绑定信息存在每台电脑本地，不随 App 拷贝。打开 App → 扫描周边（约 10 秒）→ 选中蓝色的「待配对」行 → 点「添加选中（配对）」。遥控器按任意键唤醒即可；扫不到就按它的说明书让它进入配对广播。
 
         ## 第一次打开
