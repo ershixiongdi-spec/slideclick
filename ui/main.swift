@@ -156,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             backing: .buffered,
             defer: false
         )
-        window.title = "PPT 翻页笔 · 调试界面"
+        window.title = "SlideClick · PPT 翻页笔"
         window.contentView = content
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -404,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     // MARK: 启动体检（双击运行后先讲清三件事）
 
     private func maybePrompt() {
+    if ProcessInfo.processInfo.environment["SLIDECLICK_NO_PROMPT"] != nil { return } // 截图/自动化时跳过体检弹窗（不影响正常双击启动）
         guard !prompted, dongleReady, bondsDone else { return }
         prompted = true
         let ax = AXIsProcessTrusted()
@@ -604,6 +605,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
 
     private func helpText() -> NSAttributedString {
         let raw = """
+        ## SlideClick 是干什么的
+        把电视 / 机顶盒的蓝牙遥控器当成 PowerPoint 翻页笔：插一支 USB 蓝牙棒，遥控器上的方向键、确定键就直接变成翻页键。不用装驱动，不接管系统蓝牙，也不依赖任何遥控器软件。
+
         ## 开始前：三个条件，缺一不可
         1. 蓝牙棒插上。插任意一支 USB 蓝牙棒都行（型号不限，常见的有 CSR8510 / 0A12:0001 这类）。界面左上角会实时显示「蓝牙棒：已检测到 · 型号」或「蓝牙棒：未检测到」，没有棒子就连不上遥控器。
         2. 辅助功能授权。系统设置 → 隐私与安全性 → 辅助功能，把本 App 打开开关。没开时日志里能看到「→ 下一页」，但 PowerPoint 不会动。
