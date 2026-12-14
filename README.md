@@ -2,6 +2,8 @@
 
 用一支 USB 蓝牙棒**直连 BLE 遥控器**，把遥控器的按键变成 PowerPoint / Keynote 的翻页键。macOS 原生小工具，不需要装驱动，不接管系统蓝牙，也不依赖任何商业遥控器软件。
 
+**不想自己编译？直接下 [Releases · v1.2](https://github.com/ershixiongdi-spec/slideclick/releases/tag/v1.2) 里的通用版 zip。**
+
 ![界面](docs/screenshot.png)
 
 ## 它能做什么
