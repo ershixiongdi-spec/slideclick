@@ -47,6 +47,16 @@ fn tap_key(vk: u16) {
 
 /// `hid:7:<十进制码>` → 翻页动作
 fn key_action(trigger: &str) -> Option<(&'static str, u16)> {
+    // 苹果 Siri Remote（A2854）：厂商 HID 报告，rid=251，2 字节按键码
+    if let Some(code) = trigger.strip_prefix("raw:251:") {
+        return match code {
+            "0002" => Some(("上一页", VK_PAGEUP)),
+            "0008" => Some(("下一页", VK_PAGEDOWN)),
+            "0800" => Some(("下一页", VK_PAGEDOWN)),
+            "4000" => Some(("退出放映", VK_ESC)),
+            _ => None,
+        };
+    }
     let mut parts = trigger.split(':');
     if parts.next()? != "hid" || parts.next()? != "7" {
         return None;
@@ -309,9 +319,15 @@ fn run_loop(dir: PathBuf, target: Option<String>, debug: bool) {
         println!("警告：10RemoteHub 还在运行，蓝牙棒只能被一个程序占用，请先退出它。");
     }
     let collector = BleDongleCollector::spawn_with_source(dir, move |_sid, ev| match ev {
-        SourceEvent::Key { trigger, down, .. } => {
+        SourceEvent::Key { trigger, down, raw_packet } => {
             if debug {
                 println!("按键 {} {}", trigger, if down { "按下" } else { "松开" });
+                if let Some(rp) = raw_packet.as_ref() {
+                    let hex = if down { &rp.press_hex } else { &rp.release_hex };
+                    if !hex.is_empty() {
+                        println!("   原始报文 rid={} {}", rp.report_id.map(|r| r.to_string()).unwrap_or_else(|| "-".into()), hex);
+                    }
+                }
                 if down {
                     match key_action(&trigger) {
                         Some((label, _)) => println!("   → {label}"),
@@ -399,10 +415,33 @@ fn bonds_json(dir: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// 现场枚举 USB 蓝牙棒：已知 VID:PID，或设备类 0xE0/0x01/0x01（Bluetooth）
+fn dongle_json() -> Value {
+    let mut items = Vec::new();
+    if let Ok(devs) = nusb::list_devices() {
+        for d in devs {
+            let vid = d.vendor_id();
+            let pid = d.product_id();
+            let known = remotehub_ble_hci_direct::hci_proto::is_known_external_bt_dongle(vid, pid);
+            let bt_class = d.class() == 0xE0 && d.subclass() == 0x01 && d.protocol() == 0x01;
+            if known || bt_class {
+                items.push(json!({
+                    "vid": format!("{:04X}", vid),
+                    "pid": format!("{:04X}", pid),
+                    "name": d.product_string().unwrap_or("USB 蓝牙棒"),
+                    "known": known
+                }));
+            }
+        }
+    }
+    json!({"ev": "dongle", "found": !items.is_empty(), "items": items})
+}
+
 /// stdin 收 JSON 命令，stdout 吐 JSON 事件；给 Swift 界面用。
 fn serve(dir: PathBuf) {
     use std::io::BufRead;
     emit(json!({"ev": "hello", "text": "蓝牙棒桥接已启动"}));
+    emit(dongle_json());
     emit(json!({"ev": "bonds", "items": bonds_json(&dir)}));
     let mut collector: Option<BleDongleCollector> = None;
     for line in io::stdin().lock().lines() {
@@ -420,6 +459,7 @@ fn serve(dir: PathBuf) {
         let cmd = v.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
         match cmd {
             "list" => emit(json!({"ev": "bonds", "items": bonds_json(&dir)})),
+            "probe" => emit(dongle_json()),
             "scan" => {
                 if app_running() {
                     emit(json!({"ev": "error", "text": "10RemoteHub 正在运行，蓝牙棒被它占用，请先退出"}));
@@ -428,7 +468,12 @@ fn serve(dir: PathBuf) {
                     collector = Some(new_collector(dir.clone()));
                 }
                 emit(json!({"ev": "msg", "text": "扫描中，请按一下遥控器任意键让它广播"}));
-                let res = collector.as_ref().unwrap().scan_peers(10_000);
+                let ms = v
+                    .get("ms")
+                    .and_then(|x| x.as_u64())
+                    .map(|m| m.clamp(1_000, 10_000))
+                    .unwrap_or(10_000);
+                let res = collector.as_ref().unwrap().scan_peers(ms);
                 match res {
                     Ok(ps) => {
                         let items: Vec<Value> = ps
@@ -486,16 +531,21 @@ fn serve(dir: PathBuf) {
                 collector = Some(BleDongleCollector::spawn_with_source(
                     dir.clone(),
                     move |_sid, ev| match ev {
-                        SourceEvent::Key { trigger, down, .. } => {
+                        SourceEvent::Key { trigger, down, raw_packet } => {
                             let label = key_action(&trigger);
                             if down {
                                 if let Some((_, vk)) = label {
                                     tap_key(vk);
                                 }
                             }
+                            let hex = raw_packet.as_ref().map(|rp| {
+                                if down { rp.press_hex.clone() } else { rp.release_hex.clone() }
+                            }).unwrap_or_default();
+                            let rid = raw_packet.as_ref().and_then(|rp| rp.report_id);
                             emit(json!({
                                 "ev": "key", "trigger": trigger, "down": down,
-                                "label": label.map(|(l, _)| l).unwrap_or("")
+                                "label": label.map(|(l, _)| l).unwrap_or(""),
+                                "hex": hex, "rid": rid
                             }));
                         }
                         SourceEvent::StatusChanged(st) => {
@@ -551,6 +601,13 @@ fn main() {
             },
             None => cmd_remove(&dir),
         },
+        "dongle-addr" => {
+            let arg = args.get(1).map(|s| s.as_str()).filter(|s| *s != "show");
+            match remotehub_ble_hci_direct::collector::dongle_bd_addr(&dir, arg) {
+                Ok(m) => println!("{m}"),
+                Err(e) => println!("{e}"),
+            }
+        }
         "debug" => {
             let target = args.get(1).cloned();
             run_loop(dir, target, true)

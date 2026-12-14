@@ -2,7 +2,15 @@
 
 把**电视 / 机顶盒的蓝牙遥控器**改造成 PPT 翻页笔：用一支 USB 蓝牙棒直连遥控器读按键，翻译成 PowerPoint / Keynote 的翻页键。macOS 原生小工具，不需要装驱动，不接管系统蓝牙，也不依赖任何商业遥控器软件。
 
-**不想自己编译？直接下 [Releases · v1.2](https://github.com/ershixiongdi-spec/slideclick/releases/tag/v1.2) 里的通用版 zip。**
+**不想自己编译？直接下 [Releases](https://github.com/ershixiongdi-spec/slideclick/releases) 里的通用版 zip（v1.3 起一个包里两版 App）。**
+
+## 两个版本（v1.3）
+
+- **SlideClick.app**：通用版。适合 `0416:0301` 这类标准 BLE HID 遥控器，配对后直连、按键表固定，开箱即翻页。
+- **SlideClickATV.app**：Apple TV Siri Remote 版（Model A2854 等，走苹果私有厂商 HID 报告页 0xFF00）。这类遥控器没有标准按键表，所以先要**抓包建键表**：面板上「上 / 下 / 确定 / 返回 / 放映键」逐个采一次，程序把键表和「翻页开关」记进 `~/Library/Application Support/SlideClickATV/config.json`，之后打开就自动载入键表并自动连接，不用再抓。
+  - 实测键表：上 `0002`、下 `0008`、确定 `0800`、返回 `4000`（rid=251，2 字节，`0000` 为松开帧）。
+  - 「放映键」用于一键进/出全屏放映（PowerPoint 走 `run slide show` / `exit slide show`，Keynote 走 `start/stop slideshow`）。
+  - 遥控器广播地址每次随机（RPA 轮换），所以是"扫描 → 配对 → 按键"按需连，断了自己重连。
 
 ![界面](docs/screenshot.png)
 
