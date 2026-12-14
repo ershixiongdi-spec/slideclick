@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     var pairButton: NSButton!
     var removeButton: NSButton!
     var binaryPath = ""
+    var helpWindow: NSWindow?
 
     /// 正在翻页的遥控器地址
     var runningAddr: String?
@@ -96,6 +97,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
 
         binaryPath = resolveBinary()
         bridge.onEvent = { [weak self] ev in self?.handle(ev) }
+        if CommandLine.arguments.contains("--help") {
+            showHelp()
+        }
         if FileManager.default.isExecutableFile(atPath: binaryPath) {
             bridge.start(binary: binaryPath)
         } else {
@@ -210,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         enableButton = button("启用选中", action: #selector(enableSelected), x: 256, y: 252, w: 88)
         disableButton = button("停用选中", action: #selector(disableSelected), x: 350, y: 252, w: 88)
         removeButton = button("删除选中", action: #selector(removeSelected), x: 444, y: 252, w: 88)
+        _ = button("使用说明 ?", action: #selector(showHelp), x: 540, y: 252, w: 100)
         pairButton.isEnabled = false
         enableButton.isEnabled = false
         disableButton.isEnabled = false
@@ -477,6 +482,108 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
 
     private func enabledBonds() -> [[String: Any]] {
         rows.filter { ($0["kind"] as? String) == "bond" && !disabled.contains($0["addr"] as? String ?? "") }
+    }
+
+    // MARK: 使用说明
+
+    @objc private func showHelp() {
+        if let w = helpWindow {
+            w.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let w = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 660),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        w.title = "使用说明 · 翻页笔"
+        w.isReleasedWhenClosed = false
+        w.center()
+
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 700, height: 660))
+        scroll.autoresizingMask = [.width, .height]
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .noBorder
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 700, height: 660))
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.drawsBackground = true
+        tv.backgroundColor = .textBackgroundColor
+        tv.textContainerInset = NSSize(width: 18, height: 16)
+        tv.textStorage?.setAttributedString(helpText())
+        scroll.documentView = tv
+        w.contentView?.addSubview(scroll)
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        helpWindow = w
+    }
+
+    private func helpText() -> NSAttributedString {
+        let raw = """
+        ## 开始前：三个条件，缺一不可
+        1. 蓝牙棒插上。这台电脑要插那支 USB 蓝牙棒（系统信息里是 0A12:0001）。没有它程序连不上遥控器，界面会一直显示「未连接」。
+        2. 辅助功能授权。系统设置 → 隐私与安全性 → 辅助功能，把本 App 打开开关。没开时日志里能看到「→ 下一页」，但 PowerPoint 不会动。
+        3. 配对一次。绑定信息存在每台电脑本地，不随 App 拷贝。打开 App → 扫描周边（约 10 秒）→ 选中蓝色的「待配对」行 → 点「添加选中（配对）」。遥控器按任意键唤醒即可；扫不到就按它的说明书让它进入配对广播。
+
+        ## 第一次打开
+        自签名 App，苹果没有给它盖章：在 Finder 里右键点图标 → 选「打开」→ 弹窗里再点一次「打开」，之后双击就正常了。
+        若提示「已损坏，应移到废纸篓」，不是文件坏了，是传输时加了隔离标记。在 App 所在目录打开终端执行：
+            xattr -dr com.apple.quarantine "SlideClick.app"
+        只清这一个 App 的标记，不改任何系统安全设置。
+
+        ## 日常使用
+        · 开始翻页：用选中（或第一只已启用）的遥控器接管按键。
+        · 停止：松开蓝牙棒，按键不再投递。
+        · 启用选中 / 停用选中：单独开关某一只遥控器。正在翻页时点另一只「启用选中」，会先停旧的那只、约 1.2 秒后连新的。
+        · 双击表格里的一行 = 快速开 / 停。
+        · 关窗口即退出程序并释放蓝牙棒；点 Dock 图标会重新打开窗口。
+        · 本程序与 10RemoteHub 不能同时运行——蓝牙棒同一时间只能被一个程序占用。
+
+        ## 键位
+        上 / 左 → PageUp（上一页）
+        下 / 右 → PageDown（下一页）
+        确定 → PageDown（下一页）
+        菜单 → Esc（退出放映）
+        语音 → B（黑屏开 / 关）
+
+        ## 遇到问题
+        · 日志有「→ 下一页」但 PPT 不动 → 辅助功能没授权（见上面第 2 条）。
+        · 扫不到遥控器 → 先按任意键唤醒，靠近电脑，必要时让它进入配对广播。
+        · 状态显示「已断开」→ 遥控器睡了，按任意键唤醒，程序会自动重连。
+        · 绑错了想删 → 选中后「删除选中」，删前会自动备份成 ble-bonds.json.bak-<时间戳>。
+        · 想改键位 → 改源码 src/ppt_remote.rs 里的 map_key()，重新编译。
+
+        ## 隐私
+        不录音、不联网、不上传任何数据，只读遥控器按键。绑定信息在：
+            ~/Library/Application Support/RemoteHub/ble-bonds.json
+        权限 0600，只有当前用户可读。
+        """
+        let out = NSMutableAttributedString()
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 3.5
+        para.paragraphSpacing = 4
+        let body = NSFont.systemFont(ofSize: 13)
+        let head = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        for line in raw.components(separatedBy: "\n") {
+            var attrs: [NSAttributedString.Key: Any] = [.font: body, .paragraphStyle: para, .foregroundColor: NSColor.labelColor]
+            var text = line
+            if line.hasPrefix("## ") {
+                text = String(line.dropFirst(3))
+                attrs[.font] = head
+                attrs[.foregroundColor] = NSColor.controlAccentColor
+                text = "\n" + text
+            } else if line.hasPrefix("    ") && !line.hasPrefix("·") {
+                text = String(line.dropFirst(4))
+                attrs[.font] = mono
+                attrs[.foregroundColor] = NSColor.secondaryLabelColor
+                text = "    " + text
+            }
+            out.append(NSAttributedString(string: text + "\n", attributes: attrs))
+        }
+        return out
     }
 
     // MARK: 表格代理
