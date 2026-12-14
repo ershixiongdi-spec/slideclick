@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>CFBundleName</key><string>SlideClick</string>
+<key>CFBundleDisplayName</key><string>SlideClick 翻页笔</string>
+<key>CFBundleIdentifier</key><string>com.shigebushidashixiong.slideclick</string>
+<key>CFBundleVersion</key><string>1.2</string>
+<key>CFBundleShortVersionString</key><string>1.2</string>
+<key>CFBundleExecutable</key><string>SlideClick</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>11.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSHumanReadableCopyright</key><string>MIT · 师哥不是大师兄</string>
+</dict>
+</plist>

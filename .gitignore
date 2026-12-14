@@ -1,0 +1,7 @@
+.upstream/
+dist/
+.build/
+target/
+.DS_Store
+*.zip
+*.local

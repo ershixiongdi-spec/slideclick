@@ -1,0 +1,81 @@
+# SlideClick · 翻页笔
+
+用一支 USB 蓝牙棒**直连 BLE 遥控器**，把遥控器的按键变成 PowerPoint / Keynote 的翻页键。macOS 原生小工具，不需要装驱动，不接管系统蓝牙，也不依赖任何商业遥控器软件。
+
+![界面](docs/screenshot.png)
+
+## 它能做什么
+
+- **蓝牙棒直连**：走 USB-HCI，程序自己完成 BLE 绑定、GATT 发现、HID 报告解析，全程不碰系统蓝牙（所以系统蓝牙被占用、甚至本机没有蓝牙控制器都能用）。
+- **按键 → 翻页**：上/左 = PageUp，下/右 = PageDown，确定 = PageDown，菜单 = Esc，语音键 = B（黑屏）。
+- **多只遥控器，单独开关**：每只遥控器有自己的开关状态（翻页中 / 已启用 / 已停用），可以随时切换，停用的不参与翻页。
+- **图形调试界面**：实时显示原始键值（`hid:7:81`）、映射结果、连接与电量状态，方便给自己手上的遥控器补键位。
+- **界面里配对/删除**：扫描周边 BLE 设备、配对、删除绑定，删除前自动备份绑定文件。
+
+## 系统要求
+
+- macOS 11 或更新（Intel / Apple 芯片均可）
+- 一支 USB 蓝牙棒：`0A12:0001`（CSR8510 A10 这类，几十块钱）
+- 目标遥控器：本项目实测 `0416:0301`（TCL 运营商 BLE 遥控器，12 键）。其它 BLE HID 遥控器大概率也能用，键值可能不同，按键调试面板里能直接看到。
+
+## 构建
+
+需要 Xcode Command Line Tools 和 Rust stable（`rustup`）。
+
+```bash
+./build.sh          # 克隆上游依赖并编译，产物在 dist/SlideClick.app
+```
+
+`build.sh` 会把上游 [10RemoteHub](https://github.com/yizhixiaoheigou/10RemoteHub) 浅克隆到 `.upstream/`，借用其中的 `remotehub-ble-hci-direct` 库（USB-HCI 驱动蓝牙棒、BLE 绑定与 GATT 发现、HID 报告解析三层），再把本仓库的 `src/ppt_remote.rs` 编译成后端、`ui/main.swift` 编译成界面，组装成 `.app` 并做本地自签名。
+
+## 使用
+
+1. **首次打开**：Finder 里右键点 `SlideClick.app` → 打开 → 再确认一次（本地自签名，苹果没盖章，属正常现象）。
+2. **授权合成按键**：系统设置 → 隐私与安全性 → 辅助功能 → 勾选 SlideClick。没有这一步，日志里能看到 `→ 下一页` 但 PPT 不动。
+3. **配对遥控器**：打开 App → 扫描周边（约 10 秒）→ 选中带蓝色「待配对」的行 → 添加选中（配对）。遥控器按任意键唤醒即可；扫不到就按它的说明书让它进入配对广播。
+4. **翻页**：点「开始翻页」，PPT 全屏放映，按遥控器即可。
+
+如果本机也装了 10RemoteHub，请先退出——蓝牙棒同一时间只能被一个进程占用。
+
+## 键位
+
+| 遥控器键 | 发出 |
+|---|---|
+| 上 / 左 | PageUp（上一页） |
+| 下 / 右 | PageDown（下一页） |
+| 确定 | PageDown（下一页） |
+| 菜单 | Esc（退出放映） |
+| 语音 | B（黑屏开/关） |
+
+改键位：编辑 `src/ppt_remote.rs` 里的 `map_key()`，重新 `./build.sh`。
+
+## 内部结构
+
+```
+src/ppt_remote.rs   后端：蓝牙棒直连 + 按键映射 + CGEvent 投递；
+                    另有一套 serve 模式（stdin/stdout JSON 行）供界面调用
+ui/main.swift       界面：AppKit 纯代码，单窗口，表格 + 调试日志
+ui/icon/            应用图标与界面上那个小头像
+build.sh            一键构建
+```
+
+后端模式：
+
+```bash
+./dist/SlideClick.app/Contents/Resources/ppt-remote list     # 列出绑定
+./dist/SlideClick.app/Contents/Resources/ppt-remote run      # 命令行直接当翻页笔
+./dist/SlideClick.app/Contents/Resources/ppt-remote debug    # 只打印按键不投递
+./dist/SlideClick.app/Contents/Resources/ppt-remote serve    # JSON 桥（界面用这个）
+```
+
+绑定信息与 10RemoteHub 共用 `~/Library/Application Support/RemoteHub/ble-bonds.json`（权限 0600），所以两边的配对可以互相复用；也可以设置 `REMOTEHUB_CONFIG_DIR` 指向别处。
+
+## 已知限制
+
+- 只做了按键映射，没做语音：这只 `0416:0301` 的语音音频要主机先发私有命令才开流，本项目不涉及（详见 `docs/voice-note.md`）。
+- 按键投递需要辅助功能授权；macOS 不允许静默获得。
+- 界面是自签名 App，分发时对方第一次要右键打开。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。借用上游 [10RemoteHub](https://github.com/yizhixiaoheigou/10RemoteHub) 的 MIT 代码，归属说明见 [NOTICE](NOTICE)。

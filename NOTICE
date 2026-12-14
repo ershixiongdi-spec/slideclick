@@ -1,0 +1,17 @@
+# NOTICE
+
+本项目（SlideClick）复用了一个第三方开源项目的代码，归属如下。
+
+## 10RemoteHub
+
+- 仓库：https://github.com/yizhixiaoheigou/10RemoteHub
+- 许可：MIT License
+- 复用的部分：Rust 库 `remotehub-ble-hci-direct`（路径 `v1/crates/ble-hci-direct`），
+  提供：
+  1. 通过 USB-HCI 直接驱动蓝牙棒（`0A12:0001`），不依赖系统蓝牙；
+  2. BLE SMP 绑定、F-GATT 发现与 HID 报告解析；
+  3. 与 10RemoteHub App 共用的绑定文件格式（`ble-bonds.json`）。
+- 本项目的 `src/ppt_remote.rs` 是在该库自带的示例 `examples/ble_sniff.rs` 基础上改写而来，
+  增加了按键映射、CGEvent 投递、JSON 桥（`serve` 模式）等，仍沿用同一 MIT 许可。
+
+如果原项目作者有其它要求，请开 issue，我会按对方意愿调整署名或移除相关代码。

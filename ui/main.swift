@@ -1,0 +1,539 @@
+// PPT 翻页笔 调试界面（AppKit，纯代码）
+// 通过 stdin/stdout 的 JSON 行与 Rust 侧 ppt-remote serve 通信。
+// 署名：师哥不是大师兄
+
+import AppKit
+import Foundation
+
+// MARK: - 与 Rust 桥通信
+
+final class Bridge {
+    private var process: Process?
+    private var inPipe = Pipe()
+    private var buf = ""
+    var onEvent: (([String: Any]) -> Void)?
+
+    func start(binary: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: binary)
+        p.arguments = ["serve"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardInput = inPipe
+        p.standardError = FileHandle.nullDevice
+        p.terminationHandler = { [weak self] _ in
+            self?.onEvent?(["ev": "error", "text": "桥接进程已退出"])
+        }
+        do {
+            try p.run()
+        } catch {
+            onEvent?(["ev": "error", "text": "启动桥接失败：\(error.localizedDescription)"])
+            return
+        }
+        process = p
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let data = h.availableData
+            guard !data.isEmpty, let s = String(data: data, encoding: .utf8) else { return }
+            self?.feed(s)
+        }
+    }
+
+    private func feed(_ s: String) {
+        buf += s
+        while let r = buf.firstIndex(of: "\n") {
+            let line = String(buf[buf.startIndex..<r])
+            buf = String(buf[buf.index(after: r)...])
+            guard !line.isEmpty, let d = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+            else { continue }
+            DispatchQueue.main.async { self.onEvent?(obj) }
+        }
+    }
+
+    func send(_ cmd: [String: Any]) {
+        guard let p = process, p.isRunning else { return }
+        guard let d = try? JSONSerialization.data(withJSONObject: cmd) else { return }
+        var line = d
+        line.append(0x0A)
+        inPipe.fileHandleForWriting.write(line)
+    }
+
+    func shutdown() {
+        send(["cmd": "quit"])
+        process?.terminate()
+    }
+}
+
+// MARK: - 主界面
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    var window: NSWindow!
+    let bridge = Bridge()
+
+    let statusLabel = NSTextField(labelWithString: "未连接")
+    let table = NSTableView()
+    var logView = NSTextView()
+    var rows: [[String: Any]] = []
+    var runButton: NSButton!
+    var stopButton: NSButton!
+    var enableButton: NSButton!
+    var disableButton: NSButton!
+    var pairButton: NSButton!
+    var removeButton: NSButton!
+    var binaryPath = ""
+
+    /// 正在翻页的遥控器地址
+    var runningAddr: String?
+    /// 被停用的遥控器地址（不参与翻页）
+    var disabled: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "disabledAddrs") ?? [])
+
+    private let version = "v1.2"
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        buildUI()
+        NSApp.activate(ignoringOtherApps: true)
+
+        binaryPath = resolveBinary()
+        bridge.onEvent = { [weak self] ev in self?.handle(ev) }
+        if FileManager.default.isExecutableFile(atPath: binaryPath) {
+            bridge.start(binary: binaryPath)
+        } else {
+            append("找不到后端 \(binaryPath)")
+        }
+    }
+
+    func applicationWillTerminate(_ n: Notification) {
+        bridge.shutdown()
+    }
+
+    /// 关掉窗口就完全退出，避免「进程还在、窗口没了、再双击也没反应」
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+
+    /// 已经在运行时再点图标/双击，把窗口重新拿出来
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if window == nil {
+            buildUI()
+        } else {
+            window.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        return true
+    }
+
+    func applicationDidBecomeActive(_ n: Notification) {
+        if let w = window, !w.isVisible { w.makeKeyAndOrderFront(nil) }
+    }
+
+    /// 优先用 App 包内自带的后端，这样整个 .app 可以单独拷贝到「应用程序」里用
+    private func resolveBinary() -> String {
+        let bundle = Bundle.main.bundlePath
+        let inside = bundle + "/Contents/Resources/ppt-remote"
+        if FileManager.default.isExecutableFile(atPath: inside) { return inside }
+        let dir = (bundle as NSString).deletingLastPathComponent
+        return dir + "/bin/ppt-remote"
+    }
+
+    // MARK: 布局
+
+    private func buildUI() {
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 780, height: 620))
+        window = NSWindow(
+            contentRect: content.frame,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "PPT 翻页笔 · 调试界面"
+        window.contentView = content
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+
+        // 顶部左侧：小头像 + 署名
+        let avatar = NSImageView(frame: NSRect(x: 16, y: 582, width: 28, height: 28))
+        avatar.image = avatarImage(size: 28)
+        avatar.imageScaling = .scaleProportionallyUpOrDown
+        avatar.autoresizingMask = [.maxXMargin, .minYMargin]
+        avatar.wantsLayer = true
+        avatar.layer?.cornerRadius = 6
+        avatar.layer?.masksToBounds = true
+        content.addSubview(avatar)
+
+        let sign = NSTextField(labelWithString: "师哥不是大师兄")
+        sign.frame = NSRect(x: 52, y: 596, width: 150, height: 18)
+        sign.font = .systemFont(ofSize: 12, weight: .semibold)
+        sign.textColor = .secondaryLabelColor
+        sign.autoresizingMask = [.maxXMargin, .minYMargin]
+        content.addSubview(sign)
+
+        let ver = NSTextField(labelWithString: version)
+        ver.frame = NSRect(x: 52, y: 580, width: 60, height: 14)
+        ver.font = .systemFont(ofSize: 10)
+        ver.textColor = .tertiaryLabelColor
+        ver.autoresizingMask = [.maxXMargin, .minYMargin]
+        content.addSubview(ver)
+
+        // 状态
+        statusLabel.frame = NSRect(x: 210, y: 592, width: 250, height: 18)
+        statusLabel.font = .systemFont(ofSize: 12)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.autoresizingMask = [.maxXMargin, .minYMargin]
+        content.addSubview(statusLabel)
+
+        // 右上：开始 / 停止 / 刷新
+        runButton = button("开始翻页", action: #selector(startRun), x: 470, y: 584, w: 92)
+        stopButton = button("停止", action: #selector(stopRun), x: 566, y: 584, w: 66)
+        _ = button("刷新列表", action: #selector(refresh), x: 636, y: 584, w: 92)
+        stopButton.isEnabled = false
+
+        // 遥控器表格
+        let scroll = NSScrollView(frame: NSRect(x: 16, y: 288, width: 748, height: 282))
+        scroll.autoresizingMask = [.width, .height]
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        table.addTableColumn(col("名称", 150))
+        table.addTableColumn(col("地址", 180))
+        table.addTableColumn(col("开关", 84))
+        table.addTableColumn(col("说明", 300))
+        table.dataSource = self
+        table.delegate = self
+        table.rowHeight = 24
+        table.usesAlternatingRowBackgroundColors = true
+        table.target = self
+        table.doubleAction = #selector(tableDoubleClick)
+        scroll.documentView = table
+        content.addSubview(scroll)
+
+        // 表格下方按钮
+        _ = button("扫描周边", action: #selector(scan), x: 16, y: 252, w: 88)
+        pairButton = button("添加选中（配对）", action: #selector(pairSelected), x: 110, y: 252, w: 140)
+        enableButton = button("启用选中", action: #selector(enableSelected), x: 256, y: 252, w: 88)
+        disableButton = button("停用选中", action: #selector(disableSelected), x: 350, y: 252, w: 88)
+        removeButton = button("删除选中", action: #selector(removeSelected), x: 444, y: 252, w: 88)
+        pairButton.isEnabled = false
+        enableButton.isEnabled = false
+        disableButton.isEnabled = false
+        removeButton.isEnabled = false
+
+        // 日志
+        let logLabel = NSTextField(labelWithString: "按键调试")
+        logLabel.frame = NSRect(x: 16, y: 224, width: 200, height: 18)
+        logLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        content.addSubview(logLabel)
+
+        logView = NSTextView(frame: NSRect(x: 0, y: 0, width: 748, height: 190))
+        logView.isEditable = false
+        logView.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        logView.backgroundColor = NSColor.textBackgroundColor
+        logView.textContainerInset = NSSize(width: 6, height: 6)
+        let logScroll = NSScrollView(frame: NSRect(x: 16, y: 16, width: 748, height: 202))
+        logScroll.autoresizingMask = [.width, .height]
+        logScroll.hasVerticalScroller = true
+        logScroll.borderType = .bezelBorder
+        logScroll.documentView = logView
+        content.addSubview(logScroll)
+    }
+
+    private func avatarImage(size: CGFloat) -> NSImage? {
+        if let p = Bundle.main.path(forResource: "avatar", ofType: "png"),
+           let img = NSImage(contentsOfFile: p) {
+            return img
+        }
+        return NSImage(systemSymbolName: "person.crop.circle", accessibilityDescription: nil)
+    }
+
+    private func col(_ title: String, _ w: CGFloat) -> NSTableColumn {
+        let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
+        c.title = title
+        c.width = w
+        return c
+    }
+
+    private func button(_ title: String, action: Selector, x: CGFloat, y: CGFloat, w: CGFloat) -> NSButton {
+        let b = NSButton(title: title, target: self, action: action)
+        b.frame = NSRect(x: x, y: y, width: w, height: 28)
+        b.bezelStyle = .rounded
+        b.autoresizingMask = [.minYMargin]
+        window.contentView?.addSubview(b)
+        return b
+    }
+
+    // MARK: 事件
+
+    private func handle(_ ev: [String: Any]) {
+        let kind = ev["ev"] as? String ?? ""
+        switch kind {
+        case "hello":
+            append("· 桥接已连接（\(version)）")
+        case "bonds":
+            let items = ev["items"] as? [[String: Any]] ?? []
+            rows = items.map { d -> [String: Any] in
+                var r = d
+                r["kind"] = "bond"
+                return r
+            }
+            table.reloadData()
+            updateButtons()
+            append("· 已绑定 \(items.count) 只遥控器")
+        case "peers":
+            let items = ev["items"] as? [[String: Any]] ?? []
+            let peers = items.map { d -> [String: Any] in
+                var r = d
+                r["kind"] = "peer"
+                return r
+            }
+            let bonds = rows.filter { ($0["kind"] as? String) == "bond" }
+            rows = bonds + peers
+            table.reloadData()
+            append("· 扫到 \(items.count) 个广播设备")
+        case "running":
+            let a = ev["addr"] as? String ?? ""
+            runningAddr = a.isEmpty ? nil : a
+            table.reloadData()
+            updateButtons()
+            if let r = runningAddr {
+                let name = rows.first { ($0["addr"] as? String) == r }?["name"] as? String ?? r
+                statusLabel.stringValue = "正在翻页：\(name)"
+                append("· 翻页中 → \(name)")
+            } else {
+                statusLabel.stringValue = "未连接"
+                append("· 已停止翻页")
+            }
+        case "key":
+            let trig = ev["trigger"] as? String ?? ""
+            let down = ev["down"] as? Bool ?? false
+            let label = ev["label"] as? String ?? ""
+            let mark = label.isEmpty ? "未映射" : label
+            append(String(format: "  %@ %@  → %@", trig, down ? "按下" : "松开", mark))
+        case "status":
+            let keys = ev["keys"] as? String ?? "-"
+            if runningAddr == nil { statusLabel.stringValue = "按键通道：\(keys)" }
+        case "battery":
+            if let l = ev["level"] as? Int { append("· 电量 \(l)%") }
+        case "disconnected":
+            if runningAddr != nil { statusLabel.stringValue = "已断开，按遥控器任意键唤醒" }
+            append("· 遥控器断开")
+        case "error":
+            append("! " + (ev["text"] as? String ?? "未知错误"))
+        case "msg":
+            append("· " + (ev["text"] as? String ?? ""))
+        default:
+            break
+        }
+    }
+
+    private func append(_ s: String) {
+        logView.string += s + "\n"
+        logView.scrollToEndOfDocument(nil)
+    }
+
+    private func updateButtons() {
+        let kind = selectedKind()
+        pairButton.isEnabled = (kind == "peer")
+        enableButton.isEnabled = (kind == "bond")
+        disableButton.isEnabled = (kind == "bond")
+        removeButton.isEnabled = (kind == "bond")
+    }
+
+    private func persistDisabled() {
+        UserDefaults.standard.set(Array(disabled), forKey: "disabledAddrs")
+    }
+
+    private func nameFor(_ addr: String) -> String {
+        rows.first { ($0["addr"] as? String) == addr && ($0["kind"] as? String) == "bond" }?["name"] as? String ?? addr
+    }
+
+    /// 启动某只遥控器：若另一只在跑，先停再起
+    private func runRemote(_ addr: String) {
+        if let cur = runningAddr, cur != addr {
+            bridge.send(["cmd": "stop"])
+            append("· 切换：先停 \(nameFor(cur))")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.bridge.send(["cmd": "run", "addr": addr])
+            }
+        } else {
+            bridge.send(["cmd": "run", "addr": addr])
+        }
+        runButton.isEnabled = false
+        stopButton.isEnabled = true
+    }
+
+    // MARK: 动作
+
+    @objc private func startRun() {
+        if let cur = runningAddr {
+            append("· 已经在翻页：\(nameFor(cur))")
+            return
+        }
+        let chosen = selectedBond() ?? enabledBonds().first?["addr"] as? String
+        guard let addr = chosen else {
+            append("! 没有可用的遥控器（都被停用了）")
+            return
+        }
+        append("· 目标 \(nameFor(addr))")
+        runRemote(addr)
+    }
+
+    @objc private func stopRun() {
+        bridge.send(["cmd": "stop"])
+        runButton.isEnabled = true
+        stopButton.isEnabled = false
+    }
+
+    @objc private func refresh() {
+        bridge.send(["cmd": "list"])
+    }
+
+    @objc private func scan() {
+        if runningAddr != nil {
+            bridge.send(["cmd": "stop"])
+            runButton.isEnabled = true
+            stopButton.isEnabled = false
+        }
+        append("· 开始扫描（约 10 秒）")
+        bridge.send(["cmd": "scan"])
+    }
+
+    @objc private func enableSelected() {
+        guard let row = selectedRow(), (row["kind"] as? String) == "bond",
+              let addr = row["addr"] as? String else { return }
+        disabled.remove(addr)
+        persistDisabled()
+        table.reloadData()
+        if runningAddr == addr {
+            append("· \(nameFor(addr)) 已是开启状态")
+        } else {
+            append("· 打开 \(nameFor(addr))")
+            runRemote(addr)
+        }
+    }
+
+    @objc private func disableSelected() {
+        guard let row = selectedRow(), (row["kind"] as? String) == "bond",
+              let addr = row["addr"] as? String else { return }
+        disabled.insert(addr)
+        persistDisabled()
+        table.reloadData()
+        if runningAddr == addr {
+            bridge.send(["cmd": "stop"])
+            runButton.isEnabled = true
+            stopButton.isEnabled = false
+            append("· 停止 \(nameFor(addr))")
+        } else {
+            append("· 停用 \(nameFor(addr))（不再参与翻页）")
+        }
+    }
+
+    @objc private func tableDoubleClick() {
+        let r = table.clickedRow
+        guard r >= 0, r < rows.count else { return }
+        let kind = rows[r]["kind"] as? String ?? ""
+        if kind == "bond" {
+            if disabled.contains(rows[r]["addr"] as? String ?? "") { enableSelected() } else { disableSelected() }
+        }
+    }
+
+    @objc private func pairSelected() {
+        guard let row = selectedRow(), (row["kind"] as? String) == "peer" else { return }
+        bridge.send([
+            "cmd": "pair",
+            "addr": row["addr"] as? String ?? "",
+            "addr_type": row["addr_type"] as? String ?? "public",
+            "name": row["name"] as? String ?? "遥控器",
+        ])
+    }
+
+    @objc private func removeSelected() {
+        guard let row = selectedRow(), (row["kind"] as? String) == "bond" else { return }
+        let name = row["name"] as? String ?? ""
+        let addr = row["addr"] as? String ?? ""
+        let alert = NSAlert()
+        alert.messageText = "删除绑定 \(name)？"
+        alert.informativeText = "\(addr)\n删除前会自动备份 ble-bonds.json。"
+        alert.addButton(withTitle: "删除")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            if runningAddr == addr { bridge.send(["cmd": "stop"]) }
+            disabled.remove(addr)
+            persistDisabled()
+            bridge.send(["cmd": "remove", "addr": addr])
+        }
+    }
+
+    private func selectedRow() -> [String: Any]? {
+        let r = table.selectedRow
+        guard r >= 0, r < rows.count else { return nil }
+        return rows[r]
+    }
+
+    private func selectedKind() -> String {
+        selectedRow()?["kind"] as? String ?? ""
+    }
+
+    private func selectedBond() -> String? {
+        guard let r = selectedRow(), (r["kind"] as? String) == "bond" else { return nil }
+        return r["addr"] as? String
+    }
+
+    private func enabledBonds() -> [[String: Any]] {
+        rows.filter { ($0["kind"] as? String) == "bond" && !disabled.contains($0["addr"] as? String ?? "") }
+    }
+
+    // MARK: 表格代理
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, viewFor col: NSTableColumn?, row: Int) -> NSView? {
+        guard row < rows.count else { return nil }
+        let r = rows[row]
+        let id = col?.identifier.rawValue ?? ""
+        let isPeer = (r["kind"] as? String) == "peer"
+        let addr = r["addr"] as? String ?? ""
+        var text = ""
+        var color: NSColor = .labelColor
+
+        switch id {
+        case "名称":
+            text = (r["name"] as? String) ?? ""
+            if !isPeer && disabled.contains(addr) { color = .tertiaryLabelColor }
+        case "地址":
+            text = addr
+            color = .secondaryLabelColor
+        case "开关":
+            if isPeer {
+                text = "—"
+                color = .secondaryLabelColor
+            } else if runningAddr == addr {
+                text = "● 翻页中"
+                color = .systemGreen
+            } else if disabled.contains(addr) {
+                text = "○ 已停用"
+                color = .tertiaryLabelColor
+            } else {
+                text = "● 已启用"
+                color = .systemBlue
+            }
+        default:
+            if isPeer {
+                let rssi = r["rssi"] as? Int ?? 0
+                let hid = (r["hid"] as? Bool ?? false) ? "HID" : "无HID"
+                text = "待配对 · \(hid) · \(rssi) dBm"
+                color = .systemBlue
+            } else {
+                text = "已绑定 · " + ((r["addr_type"] as? String) ?? "public")
+                color = .secondaryLabelColor
+            }
+        }
+        let cell = NSTextField(labelWithString: text)
+        cell.font = .systemFont(ofSize: 12)
+        cell.textColor = color
+        return cell
+    }
+
+    func tableViewSelectionDidChange(_ n: Notification) { updateButtons() }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()
