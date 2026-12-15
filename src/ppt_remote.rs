@@ -67,7 +67,7 @@ fn key_action(trigger: &str) -> Option<(&'static str, u16)> {
         0x50 => ("上一页", VK_PAGEUP),
         0x51 => ("下一页", VK_PAGEDOWN),
         0x4F => ("下一页", VK_PAGEDOWN),
-        0x28 => ("下一页", VK_PAGEDOWN),
+        0x28 => ("放映开关", 0),
         0x65 => ("退出放映", VK_ESC),
         0x3E => ("黑屏", VK_B),
         _ => return None,
@@ -535,7 +535,7 @@ fn serve(dir: PathBuf) {
                             let label = key_action(&trigger);
                             if down {
                                 if let Some((_, vk)) = label {
-                                    tap_key(vk);
+                                    if vk != 0 { tap_key(vk); }
                                 }
                             }
                             let hex = raw_packet.as_ref().map(|rp| {

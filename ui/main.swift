@@ -388,6 +388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             let down = ev["down"] as? Bool ?? false
             let label = ev["label"] as? String ?? ""
             let mark = label.isEmpty ? "未映射" : label
+            if down && label == "放映开关" { toggleSlideshow() }
             append(String(format: "  %@ %@  → %@", trig, down ? "按下" : "松开", mark))
         case "status":
             let keys = ev["keys"] as? String ?? "-"
@@ -479,6 +480,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             saveAliases()
             loadAliases()
             append("· 已命名 \(addr) → \(name.isEmpty ? "（默认名称）" : name)")
+        }
+    }
+
+    /// 确定键：按一下进全屏放映，再按一下退出（以播放时前台程序为准）
+    private func toggleSlideshow() {
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+        let script: String
+        if front.contains("Keynote") {
+            script = """
+        tell application "Keynote"
+        if playing then
+        stop
+        else
+        start slideshow
+        end if
+        end tell
+        """
+        } else {
+            script = """
+        tell application "Microsoft PowerPoint"
+        if (count of slide show windows) > 0 then
+        exit slide show slide show view of slide show window 1
+        else
+        run slide show slide show settings of active presentation
+        end if
+        end tell
+        """
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", script]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = out
+        do { try p.run() } catch { append("放映开关失败：\(error.localizedDescription)"); return }
+        DispatchQueue.global().async {
+            p.waitUntilExit()
+            let text = (try? out.fileHandleForReading.readToEnd()).flatMap { $0.flatMap { String(data: $0, encoding: .utf8) } } ?? ""
+            DispatchQueue.main.async {
+                self.append("★ 放映开关：" + (text.isEmpty ? "已切换" : text.trimmingCharacters(in: .whitespacesAndNewlines)))
+            }
         }
     }
 
